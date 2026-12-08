@@ -29,11 +29,12 @@ const SEED = [
   [4, 'איזה אוכל שי לא מוכן לאכול?', ['חצילים', 'זיתים', 'פטריות', 'דגים']],
 ];
 
-export function defaultState() {
+export function defaultState(preset = process.env.DEFAULT_CORRECT || '') {
+  // DEFAULT_CORRECT: ספרה לכל שאלה (0-3). נשמר רק בשרת, לא בקוד
   return {
-    questions: SEED.map(([c, text, options]) => ({
+    questions: SEED.map(([c, text, options], i) => ({
       id: randomUUID(), category: CATEGORIES[c], text, options: [...options],
-      correct: null, time: 20, points: 10,
+      correct: /^[0-3]$/.test(preset[i]) ? Number(preset[i]) : null, time: 20, points: 10,
     })),
     friends: [],
     viewers: [],
