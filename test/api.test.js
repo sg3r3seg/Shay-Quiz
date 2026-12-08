@@ -43,7 +43,7 @@ test('admin is protected', async () => {
 
 test('seed questions have no correct answer and cannot start', async () => {
   const s = ok(await adm('state'));
-  assert.equal(s.questions.length, 21);
+  assert.equal(s.questions.length, 22);
   assert.ok(s.questions.every((q) => q.correct === null));
   ok(await adm('action/open', {}));
   assert.equal((await adm('action/next', {})).status, 409);
