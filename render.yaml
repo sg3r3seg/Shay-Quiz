@@ -3,6 +3,7 @@ services:
     name: shay-quiz
     runtime: node
     plan: free
+    region: frankfurt
     buildCommand: "true"
     startCommand: node server/index.js
     healthCheckPath: /healthz
