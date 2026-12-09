@@ -1,4 +1,4 @@
-import { app, h, api, toast, subscribe, timer, options, board, syncClock } from './common.js';
+import { app, h, api, toast, subscribe, timer, options, board, syncClock, qmedia, renderInto } from './common.js';
 
 const KEY = 'shayquiz-admin';
 const session = {
@@ -57,8 +57,9 @@ function gameTab() {
       q ? [
         h('p', { class: 'muted' }, `שאלה ${q.number} · ${q.category} · `, h('span', { id: 'answered' }, `ענו: ${p.counts.answered}`)),
         p.phase === 'question' ? timer(p.endsAt, q.time) : null,
+        qmedia(q),
         h('p', { class: 'qtext' }, q.text),
-        options(q.options, { correct: q.correct, votes: q.votes }),
+        options(q.options, { correct: q.correct, votes: q.votes, images: q.optionImages }),
       ] : h('p', { class: 'muted' }, 'אין שאלה בשידור')),
     h('section', { class: 'card' }, h('h2', {}, '👥 משחק החברים'),
       h('p', { class: 'muted small' }, 'החברים עונים בזמן שלהם. אפשר לפתוח כמה ימים לפני הלייב ולסגור לפני החשיפה.'),
@@ -101,10 +102,47 @@ async function restore(e) {
   } catch { toast('קובץ לא תקין'); }
 }
 
+async function toBase64(blob) {
+  return new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.readAsDataURL(blob); });
+}
+async function upload(file, kind) {
+  let blob = file, mime = file.type;
+  if (kind === 'image') {
+    // הקטנה בדפדפן כדי לחסוך מקום ולטעון מהר בטלפונים
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, 800 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const g = c.getContext('2d');
+    g.fillStyle = '#111'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+    blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82)); mime = 'image/jpeg';
+  }
+  return (await api('admin/media', { body: { kind, mime, data: await toBase64(blob) }, headers: auth() })).id;
+}
+function mediaPicker(label, kind, initial, onChange) {
+  let id = initial;
+  const box = h('div', { class: 'row' });
+  const draw = () => box.replaceChildren(
+    id ? (kind === 'image' ? h('img', { src: `/media/${id}`, class: 'thumb', alt: '' }) : h('audio', { controls: true, src: `/media/${id}` })) : h('span', { class: 'muted small' }, 'אין'),
+    h('label', { class: 'btn mini' }, label, h('input', {
+      type: 'file', accept: kind === 'image' ? 'image/*' : 'audio/*', hidden: true,
+      onchange: async (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try { id = await upload(file, kind); onChange(id); draw(); toast('הקובץ הועלה'); } catch (err) { toast(err.message || 'ההעלאה נכשלה'); }
+      },
+    })),
+    id ? btn('הסרה', () => { id = null; onChange(null); draw(); }, 'mini danger') : null);
+  draw();
+  return box;
+}
+
 function questionForm(q) {
+  const m = { image: q.image, audio: q.audio, optionImages: [...q.optionImages] };
   const f = {
     category: h('select', {}, data.categories.map((c) => h('option', { value: c, selected: q.category === c }, c))),
     text: h('textarea', { value: q.text, maxLength: 200, rows: 2 }),
+    emoji: h('input', { type: 'text', value: q.emoji || '', maxLength: 8, 'aria-label': 'אימוג׳י' }),
     options: q.options.map((o) => h('input', { value: o, maxLength: 100 })),
     time: h('input', { type: 'number', min: 5, max: 300, value: q.time }),
     points: h('input', { type: 'number', min: 0, max: 1000, value: q.points }),
@@ -117,7 +155,8 @@ function questionForm(q) {
       e.preventDefault();
       const c = radios.findIndex((r) => r.checked);
       const ok = await call(q.id ? `question/${q.id}` : 'question', {
-        category: f.category.value, text: f.text.value, options: f.options.map((i) => i.value),
+        category: f.category.value, text: f.text.value, options: f.options.map((i) => i.value), emoji: f.emoji.value,
+        image: m.image, audio: m.audio, optionImages: m.optionImages,
         correct: c < 0 ? null : c, time: Number(f.time.value), points: Number(f.points.value),
       });
       if (ok) { editing = null; render(); toast('השאלה נשמרה'); }
@@ -125,8 +164,15 @@ function questionForm(q) {
   },
   h('label', { class: 'field' }, 'קטגוריה', f.category),
   h('label', { class: 'field' }, 'השאלה', f.text),
-  h('p', { class: 'muted small' }, 'סמנו את העיגול ליד התשובה הנכונה'),
-  f.options.map((input, i) => h('div', { class: 'row', style: 'flex-wrap:nowrap' }, radios[i], input)),
+  h('label', { class: 'field' }, 'אימוג׳י (מוצג כשאין תמונה)', f.emoji),
+  h('p', { class: 'muted small' }, 'תמונה לשאלה (עד 800 פיקסלים, מוקטנת אוטומטית):'),
+  mediaPicker('העלאת תמונה', 'image', m.image, (id) => { m.image = id; }),
+  h('p', { class: 'muted small' }, 'קטע קול לשאלה (mp3 או m4a, עד כ-1MB):'),
+  mediaPicker('העלאת קול', 'audio', m.audio, (id) => { m.audio = id; }),
+  h('p', { class: 'muted small' }, 'סמנו את העיגול ליד התשובה הנכונה. אפשר להוסיף תמונה לכל תשובה'),
+  f.options.map((input, i) => h('div', { class: 'item' },
+    h('div', { class: 'row', style: 'flex-wrap:nowrap' }, radios[i], input),
+    mediaPicker('תמונה לתשובה', 'image', m.optionImages[i], (id) => { m.optionImages[i] = id; }))),
   h('div', { class: 'row' }, h('label', { class: 'field' }, 'שניות', f.time), h('label', { class: 'field' }, 'ניקוד', f.points)),
   h('div', { class: 'row' }, h('button', { class: 'btn primary' }, 'שמירה'), btn('ביטול', () => { editing = null; render(); })));
 }
@@ -141,11 +187,13 @@ function questionsTab() {
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.friendsTimer, onchange: (e) => act('settings', { friendsTimer: e.target.checked }) }), 'טיימר גם לחברים')),
     missing ? h('p', { class: 'badge off' }, `ב-${missing} שאלות עדיין חסרה תשובה נכונה`) : null,
     editing === 'new'
-      ? questionForm({ category: data.categories[0], text: '', options: ['', '', '', ''], correct: null, time: 20, points: 10 })
+      ? questionForm({ category: data.categories[0], text: '', options: ['', '', '', ''], correct: null, time: 20, points: 10, image: null, audio: null, optionImages: [null, null, null, null], emoji: '' })
       : btn('+ שאלה חדשה', () => { editing = 'new'; render(); }, 'primary big'),
     h('section', { class: 'card' }, data.questions.map((q, i) => (editing === q.id ? questionForm(q) : h('div', { class: `item ${g.current === q.id ? 'active' : ''}` },
       h('span', { class: 'muted small' }, `${i + 1}. ${q.category} · ${q.time} שנ׳ · ${q.points} נק׳${g.revealed.includes(q.id) ? ' · שוחקה' : ''}`),
-      h('b', {}, q.text),
+      h('b', {}, `${q.emoji ? `${q.emoji} ` : ''}${q.text}`),
+      q.image || q.audio || q.optionImages.some(Boolean)
+        ? h('span', { class: 'small muted' }, `${q.image ? '🖼 תמונה ' : ''}${q.audio ? '🔊 קול ' : ''}${q.optionImages.some(Boolean) ? `· תמונות לתשובות: ${q.optionImages.filter(Boolean).length}` : ''}`) : null,
       h('span', { class: 'small' }, q.correct === null ? '⚠ לא הוגדרה תשובה נכונה' : `✔ ${q.options[q.correct]}`),
       h('div', { class: 'row' },
         btn('▶ שידור', () => act('action/start', { id: q.id }), 'mini primary', !g.open || g.revealed.includes(q.id) || data.public.phase === 'question'),
@@ -190,11 +238,11 @@ const TABS = { game: ['ניהול המשחק', gameTab], questions: ['שאלות
 function render() {
   if (!token || !data) return;
   const y = scrollY;
-  app.replaceChildren(
+  renderInto(app, [
     h('h1', { class: 'logo', style: 'font-size:2rem' }, 'SHAY QUIZ'),
     h('nav', { class: 'tabs' }, Object.entries(TABS).map(([k, [label]]) => btn(label, () => { tab = k; editing = null; render(); }, k === tab ? 'primary' : '')),
       btn('יציאה', logout)),
-    ...[TABS[tab][1]()].flat().filter(Boolean));
+    ...[TABS[tab][1]()].flat().filter(Boolean)]);
   scrollTo(0, y);
 }
 

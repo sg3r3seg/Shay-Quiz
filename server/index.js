@@ -76,7 +76,7 @@ function limit(req, bucket, max, windowMs) {
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'self'",
 };
 function json(res, status, body) {
   res.writeHead(status, { ...HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -109,7 +109,7 @@ async function api(req, res, url) {
     req.on('close', () => clients.delete(res));
     return;
   }
-  const body = m === 'GET' ? {} : await readBody(req, url.pathname === '/api/admin/restore' ? 5e6 : 1e4);
+  const body = m === 'GET' ? {} : await readBody(req, url.pathname === '/api/admin/restore' ? 5e6 : url.pathname === '/api/admin/media' ? 2e6 : 1e4);
 
   if (m === 'POST' && p[0] === 'join') {
     limit(req, 'join', 200, 10 * 60e3);
@@ -140,6 +140,12 @@ async function api(req, res, url) {
     if (m === 'GET' && what === 'state') return json(res, 200, game.adminState());
     if (m === 'GET' && what === 'backup') return json(res, 200, game.s);
     if (m !== 'POST') throw new HttpError(404, 'לא נמצא');
+    if (what === 'media') {
+      const mid = game.uploadMedia(body);
+      dirty = true;
+      await flush();
+      return json(res, 200, { id: mid });
+    }
     if (what === 'question') {
       if (sub === 'delete') game.deleteQuestion(id);
       else if (sub === 'move') game.moveQuestion(id, body.dir);
@@ -155,6 +161,27 @@ async function api(req, res, url) {
     return json(res, 200, game.adminState());
   }
   throw new HttpError(404, 'לא נמצא');
+}
+
+// ---------- מדיה (תמונות וקול), כולל Range עבור Safari ----------
+function media(req, res, id) {
+  const m = game.s.media[id];
+  if (!m || req.method !== 'GET') { res.writeHead(404); return res.end(); }
+  const buf = Buffer.from(m.data, 'base64');
+  const hd = {
+    'Content-Type': m.mime, 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox",
+  };
+  const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+  if (r && (r[1] || r[2])) {
+    const start = r[1] === '' ? Math.max(0, buf.length - Number(r[2])) : Number(r[1]);
+    const end = r[1] === '' || r[2] === '' ? buf.length - 1 : Math.min(Number(r[2]), buf.length - 1);
+    if (start > end || start >= buf.length) { res.writeHead(416, { 'Content-Range': `bytes */${buf.length}` }); return res.end(); }
+    res.writeHead(206, { ...hd, 'Content-Range': `bytes ${start}-${end}/${buf.length}`, 'Content-Length': end - start + 1 });
+    return res.end(buf.subarray(start, end + 1));
+  }
+  res.writeHead(200, { ...hd, 'Content-Length': buf.length });
+  res.end(buf);
 }
 
 // ---------- קבצים ----------
@@ -184,6 +211,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x');
     if (url.pathname === '/healthz') return json(res, 200, { ok: true, store: store.kind });
+    if (url.pathname.startsWith('/media/')) return media(req, res, url.pathname.slice(7));
     if (url.pathname.startsWith('/api/')) return await api(req, res, url);
     await serve(res, url.pathname);
   } catch (e) {

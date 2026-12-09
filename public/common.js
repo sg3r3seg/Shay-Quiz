@@ -63,15 +63,41 @@ export function timer(endsAt, seconds, onEnd) {
   return el;
 }
 
+// אלמנטי קול נשמרים כדי שהניגון לא ייפסק כשהמסך מצויר מחדש
+const audios = new Map();
+export function renderInto(root, nodes) {
+  const playing = [...audios.values()].filter((a) => !a.paused && !a.ended);
+  root.replaceChildren(...nodes);
+  playing.forEach((a) => a.play().catch(() => {}));
+}
+export function qmedia(q, { autoplay = false } = {}) {
+  const out = [];
+  if (q.image) out.push(h('img', { class: 'qimg', src: `/media/${q.image}`, alt: '' }));
+  else if (q.emoji) out.push(h('div', { class: 'qemoji', 'aria-hidden': 'true' }, q.emoji));
+  if (q.audio) {
+    if (!audios.has(q.audio)) audios.set(q.audio, h('audio', { controls: true, preload: 'auto', src: `/media/${q.audio}`, autoplay, class: 'qaudio' }));
+    out.push(audios.get(q.audio));
+  }
+  return out;
+}
+export function confetti() {
+  const colors = ['#d9b04c', '#fbe6a2', '#ffffff', '#2fbf71'];
+  for (let i = 0; i < 40; i++) {
+    const p = h('i', { class: 'confetti', style: `left:${Math.random() * 100}vw;background:${colors[i % 4]};animation-delay:${Math.random() * 0.6}s;animation-duration:${1.8 + Math.random()}s` });
+    document.body.append(p);
+    setTimeout(() => p.remove(), 3500);
+  }
+}
+
 const LETTERS = ['א', 'ב', 'ג', 'ד'];
-export function options(list, { selected = null, correct, votes, onPick } = {}) {
-  return h('div', { class: 'options' }, list.map((text, i) => {
+export function options(list, { selected = null, correct, votes, onPick, images, animate = false } = {}) {
+  return h('div', { class: `options${animate ? ' anim' : ''}` }, list.map((text, i) => {
     let cls = 'option';
     if (selected === i) cls += ' selected';
     if (correct === i) cls += ' correct';
     else if (correct !== undefined && selected === i) cls += ' wrong';
     return h('button', { class: cls, type: 'button', disabled: !onPick, 'aria-pressed': String(selected === i), onclick: () => onPick(i) },
-      h('i', {}, LETTERS[i]), h('span', {}, text), votes ? h('b', {}, String(votes[i])) : null);
+      h('i', {}, LETTERS[i]), images?.[i] ? h('img', { src: `/media/${images[i]}`, alt: '' }) : null, h('span', {}, text), votes ? h('b', {}, String(votes[i])) : null);
   }));
 }
 

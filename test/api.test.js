@@ -43,7 +43,7 @@ test('admin is protected', async () => {
 
 test('seed questions have no correct answer and cannot start', async () => {
   const s = ok(await adm('state'));
-  assert.equal(s.questions.length, 22);
+  assert.equal(s.questions.length, 27);
   assert.ok(s.questions.every((q) => q.correct === null));
   ok(await adm('action/open', {}));
   assert.equal((await adm('action/next', {})).status, 409);
@@ -142,6 +142,25 @@ test('friends: personal links, single submission, privacy, reveal, revoke', asyn
   assert.equal((await call('/api/friend/nope')).status, 404);
 });
 
+test('media upload, binding to a question, range requests', async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+  assert.equal((await call('/api/admin/media', { kind: 'image', mime: 'image/png', data: png })).status, 401);
+  assert.equal((await adm('media', { kind: 'image', mime: 'text/html', data: png })).status, 400);
+  assert.equal((await adm('media', { kind: 'image', mime: 'image/png', data: '<script>' })).status, 400);
+  const { id } = ok(await adm('media', { kind: 'image', mime: 'image/png', data: png }));
+  const audio = ok(await adm('media', { kind: 'audio', mime: 'audio/x-m4a', data: Buffer.from('0123456789').toString('base64') })).id;
+  const q = ok(await adm('state')).questions[0];
+  assert.equal((await adm(`question/${q.id}`, { ...q, image: audio })).status, 400);
+  const s = ok(await adm(`question/${q.id}`, { ...q, image: id, audio, optionImages: [id, null, null, null], emoji: '🎯' }));
+  assert.equal(s.questions[0].image, id);
+  const raw = await fetch(`${base}/media/${id}`);
+  assert.equal(raw.status, 200); assert.equal(raw.headers.get('content-type'), 'image/png');
+  const part = await fetch(`${base}/media/${audio}`, { headers: { Range: 'bytes=2-4' } });
+  assert.equal(part.status, 206); assert.equal(await part.text(), '234');
+  assert.equal((await fetch(`${base}/media/nope`)).status, 404);
+  ok(await adm(`question/${q.id}`, { ...q }));
+});
+
 test('realtime stream pushes admin changes', async () => {
   const ac = new AbortController();
   const res = await fetch(`${base}/api/events`, { signal: ac.signal });
@@ -164,6 +183,7 @@ test('results survive a restart; files outside public are not served', async () 
   const s = ok(await adm('action/resetViewers', {}));
   assert.equal(s.stats.viewers, 0);
   assert.equal(s.stats.questions, 2);
+  assert.equal(Object.keys(s.questions).length, 2);
 });
 
 test('login is rate limited', async () => {

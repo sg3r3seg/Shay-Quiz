@@ -1,7 +1,7 @@
-import { app, h, api, toast, timer, options, board, header, syncClock, subscribe } from './common.js';
+import { app, h, api, toast, timer, options, board, header, syncClock, subscribe, qmedia, renderInto } from './common.js';
 
 const id = location.pathname.split('/').pop();
-let data = null, picked = null, busy = false, flags = '';
+let shown = null, data = null, picked = null, busy = false, flags = '';
 
 async function load(next = false) {
   try {
@@ -43,14 +43,17 @@ function render() {
       h('button', { class: 'btn primary big', onclick: () => load(true) }, data.started ? 'להמשיך' : 'מתחילים!')));
   } else {
     const q = data.question;
+    const fresh = shown !== q.id;
+    shown = q.id;
     parts.push(card(
       h('p', { class: 'center muted' }, `${q.category} · שאלה ${q.number} מתוך ${data.total}`),
       q.endsAt ? timer(q.endsAt, q.time, () => setTimeout(() => load(), 1000)) : null,
+      qmedia(q),
       h('p', { class: 'qtext' }, q.text),
-      options(q.options, { selected: picked, onPick: busy ? null : (i) => { picked = i; render(); } }),
+      options(q.options, { images: q.optionImages, animate: fresh, selected: picked, onPick: busy ? null : (i) => { picked = i; render(); } }),
       h('button', { class: 'btn primary big', disabled: picked === null || busy, onclick: send }, 'שליחת תשובה')));
   }
-  app.replaceChildren(...parts);
+  renderInto(app, parts);
 }
 
 await load();

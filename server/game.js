@@ -19,6 +19,32 @@ const validChoice = (c) => { if (!Number.isInteger(c) || c < 0 || c > 3) fail(40
 export class Game {
   constructor(saved) {
     this.s = saved || defaultState();
+    this.normalize();
+  }
+  normalize() {
+    this.s.media ||= {};
+    for (const q of this.s.questions) {
+      q.image ??= null; q.audio ??= null; q.emoji ??= '';
+      if (!Array.isArray(q.optionImages) || q.optionImages.length !== 4) q.optionImages = [null, null, null, null];
+    }
+  }
+  gc() {
+    const used = new Set(this.s.questions.flatMap((q) => [q.image, q.audio, ...q.optionImages]));
+    for (const [id, m] of Object.entries(this.s.media)) if (!used.has(id) && Date.now() - m.t > 3600e3) delete this.s.media[id];
+  }
+  uploadMedia(body) {
+    const kind = body.kind;
+    const mime = String(body.mime || '').replace('audio/x-m4a', 'audio/mp4').replace('audio/x-wav', 'audio/wav').replace('audio/mp3', 'audio/mpeg');
+    const ok = { image: ['image/jpeg', 'image/png', 'image/webp'], audio: ['audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/ogg', 'audio/webm'] };
+    if (!ok[kind]?.includes(mime)) fail(400, 'סוג קובץ לא נתמך');
+    const data = String(body.data || '');
+    if (!data || !/^[A-Za-z0-9+/=]+$/.test(data)) fail(400, 'קובץ לא תקין');
+    if ((data.length * 3) / 4 > (kind === 'image' ? 700e3 : 1.2e6)) fail(413, 'הקובץ גדול מדי');
+    const total = Object.values(this.s.media).reduce((n, m) => n + m.data.length, 0);
+    if (total + data.length > 60e6) fail(413, 'נגמר המקום לקבצים');
+    const id = randomBytes(12).toString('base64url');
+    this.s.media[id] = { kind, mime, data, t: Date.now() };
+    return id;
   }
   q(id) { return this.s.questions.find((q) => q.id === id); }
 
@@ -62,6 +88,7 @@ export class Game {
     if (q) {
       question = {
         id: q.id, category: q.category, text: q.text, options: q.options, time: q.time, points: q.points,
+        image: q.image, audio: q.audio, optionImages: q.optionImages, emoji: q.emoji,
         number: this.s.questions.indexOf(q) + 1, total: this.s.questions.length,
       };
       if (g.phase === 'revealed') {
@@ -153,6 +180,7 @@ export class Game {
       out.started = true;
       out.question = {
         id: next.id, category: next.category, text: next.text, options: next.options, time: next.time,
+        image: next.image, audio: next.audio, optionImages: next.optionImages, emoji: next.emoji,
         number: this.s.questions.indexOf(next) + 1, endsAt: timed ? f.pending.at + next.time * 1000 : 0,
       };
     }
@@ -213,14 +241,24 @@ export class Game {
     if (!CATEGORIES.includes(input.category)) fail(400, 'קטגוריה לא תקינה');
     if (!Number.isInteger(time) || time < 5 || time > 300) fail(400, 'זמן מענה: 5 עד 300 שניות');
     if (!Number.isInteger(points) || points < 0 || points > 1000) fail(400, 'ניקוד: 0 עד 1000');
-    const data = { category: input.category, text, options, correct, time, points };
+    const mid = (v, kind) => {
+      if (v === null || v === undefined || v === '') return null;
+      if (this.s.media[v]?.kind !== kind) fail(400, 'קובץ מדיה לא נמצא');
+      return v;
+    };
+    const optionImages = Array.isArray(input.optionImages) && input.optionImages.length === 4
+      ? input.optionImages.map((v) => mid(v, 'image')) : [null, null, null, null];
+    const emoji = [...String(input.emoji ?? '').trim()].slice(0, 4).join('');
+    const data = { category: input.category, text, options, correct, time, points, image: mid(input.image, 'image'), audio: mid(input.audio, 'audio'), optionImages, emoji };
     if (id) Object.assign(this.q(id) || fail(404, 'השאלה לא נמצאה'), data);
     else this.s.questions.push({ id: randomUUID(), ...data });
+    this.gc();
   }
   deleteQuestion(id) {
     if (this.s.game.current === id) fail(409, 'אי אפשר למחוק שאלה שנמצאת בשידור');
     this.s.questions = this.s.questions.filter((q) => q.id !== id);
     this.s.game.revealed = this.s.game.revealed.filter((x) => x !== id);
+    this.gc();
   }
   moveQuestion(id, dir) {
     const list = this.s.questions;
@@ -304,5 +342,6 @@ export class Game {
       fail(400, 'קובץ גיבוי לא תקין');
     }
     this.s = data;
+    this.normalize();
   }
 }

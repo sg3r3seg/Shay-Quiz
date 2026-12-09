@@ -35,6 +35,14 @@ for (let i = 0; i < count; i++) {
   await btn(admin, 'שמירה').click();
   await admin.getByText('✔').nth(i).waitFor();
 }
+// העלאת תמונה אמיתית דרך הפאנל (קובץ PNG קטן)
+import('node:fs').then(() => {});
+await btn(admin, 'עריכה').first().click();
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+await admin.locator('input[type=file]').first().setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: png });
+await admin.locator('img.thumb').first().waitFor();
+await btn(admin, 'שמירה').click();
+await admin.getByText('🖼 תמונה').first().waitFor();
 await btn(admin, '+ שאלה חדשה').click();
 await admin.getByLabel('השאלה').fill('שאלת בדיקה <img src=x onerror=alert(1)>');
 const inputs = admin.locator('form input:not([type])');
@@ -80,6 +88,7 @@ await v2.locator('.option').nth(0).click();
 await shot(v1, 'live-phone'); await noOverflow(v1, 'live');
 await btn(v1, 'שליחת תשובה').click();
 await btn(v2, 'שליחת תשובה').click();
+await v1.locator('img.qimg').waitFor();
 await v1.getByText('התשובה נשלחה').waitFor();
 assert.equal(await v1.locator('.option:enabled').count(), 0);
 await v1.reload();
